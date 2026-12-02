@@ -100,6 +100,22 @@ test('server summary validation never turns malformed or pending data green', ()
     }
 });
 
+test('error lists validate URLs, support older servers and reach popup storage', async () => {
+    const item = { name: 'Failed service', host: 'https://failed.example/path', status: 'error', error: 'HTTP 503' };
+    const data = statusData(1, { errorItems: [item] });
+    assert.equal(common.validateHealthStatus(data).errorItems[0].host, item.host);
+    assert.equal(common.validateHealthStatus(statusData(1, { urls: [item, { status: 'healthy' }] })).errorItems[0].name, item.name);
+    for (const errorItems of [{}, [], [{ ...item, name: '' }], [{ ...item, host: 'javascript:alert(1)' }], [{ ...item, host: 'https://user:pass@example.com' }]]) {
+        assert.throws(() => common.validateHealthStatus(statusData(1, { errorItems })));
+    }
+    const h = harness();
+    h.setFetch(async () => response(data));
+    await h.background.startHealthMonitoring();
+    const result = await h.send(common.HEALTH_MESSAGES.GET);
+    assert.equal(result.status.data.errorItems[0].host, item.host);
+    assert.equal(result.status.data.errorItems[0].error, 'HTTP 503');
+});
+
 test('initial check paints green and creates a 10-minute alarm', async () => {
     const h = harness();
     await h.background.startHealthMonitoring();
@@ -216,7 +232,7 @@ test('Chrome and Edge manifests grant alarms and point to real icons', () => {
     }
 });
 
-test('popup mounts without authentication and opens the configured server homepage', async () => {
+test('popup opens and closes error dialog, updates list and opens service URLs and homepage', async () => {
     const compiler = require('@vue/compiler-sfc');
     const relative = 'src\\pages\\popup\\pages\\Home.vue';
     const file = path.join(__dirname, '..', relative);
@@ -225,6 +241,8 @@ test('popup mounts without authentication and opens the configured server homepa
     let mounted;
     const messages = [];
     const tabs = [];
+    let storageChanged;
+    const failedItem = { name: 'Failed service', host: 'https://failed.example/path', error: 'HTTP 503' };
     const component = loadModule(relative, {
         vue: {
             ref: value => ({ value }),
@@ -239,20 +257,35 @@ test('popup mounts without authentication and opens the configured server homepa
                 sendMessage(message, callback) {
                     messages.push(message.event);
                     callback({
-                        ok: true, status: { state: 'healthy', data: statusData() },
+                        ok: true, status: { state: 'error', data: statusData(1, { errorItems: [failedItem] }) },
                         settings: { serverUrl: 'https://monitor.example/prefix', intervalMinutes: 10 },
                     });
                 },
             },
-            storage: { onChanged: { addListener() {}, removeListener() {} } },
+            storage: { onChanged: { addListener(fn) { storageChanged = fn; }, removeListener() {} } },
             tabs: { create: async options => tabs.push(options.url) },
         },
     }, script).default;
     const bindings = component.setup({}, { expose() {} });
     await mounted();
     assert.deepEqual(messages, [common.HEALTH_MESSAGES.GET]);
+    assert.equal(bindings.errorDialog.value, null);
+    let dialogOpen = false;
+    bindings.errorDialog.value = {
+        showModal() { dialogOpen = true; },
+        close() { dialogOpen = false; },
+    };
+    bindings.openErrors();
+    assert.equal(dialogOpen, true);
+    bindings.closeErrors();
+    assert.equal(dialogOpen, false);
+    bindings.openErrors();
+    assert.equal(bindings.errorItems.value[0].name, failedItem.name);
+    await bindings.openWebsite(bindings.errorItems.value[0].host);
+    storageChanged({ [common.HEALTH_STATUS_KEY]: { newValue: { state: 'healthy', data: statusData(0, { errorItems: [] }) } } }, 'local');
+    assert.equal(bindings.errorItems.value.length, 0);
     await bindings.openDetails();
-    assert.deepEqual(tabs, ['https://monitor.example/prefix/']);
+    assert.deepEqual(tabs, [failedItem.host, 'https://monitor.example/prefix/']);
 });
 
 test('popup routing and entry points have no login, OAuth or Parse integration', () => {

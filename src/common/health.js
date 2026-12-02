@@ -37,5 +37,19 @@ export function validateHealthStatus(data) {
     }
     const unknown = data.monitorError || data.configurationError || data.stale ||
         data.pendingCount || !data.lastCompletedAt
-    return { ...data, state: unknown ? 'unknown' : data.errorCount ? 'error' : 'healthy' }
+    // Older servers already include the full URL list; support that response too.
+    const errorItems = data.errorItems ?? (Array.isArray(data.urls) ? data.urls.filter(item => item?.status === 'error') : undefined)
+    if (errorItems !== undefined && (!Array.isArray(errorItems) || errorItems.length !== data.errorCount ||
+        !errorItems.every(item => {
+            if (!item || typeof item.name !== 'string' || !item.name.trim() || typeof item.host !== 'string') return false
+            try {
+                const url = new URL(item.host)
+                return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+            } catch {
+                return false
+            }
+        }))) {
+        throw new Error('服务器返回了无效的错误服务列表。')
+    }
+    return { ...data, errorItems, state: unknown ? 'unknown' : data.errorCount ? 'error' : 'healthy' }
 }

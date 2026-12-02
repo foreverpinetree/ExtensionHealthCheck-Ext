@@ -1,6 +1,6 @@
 {
   "name": "extension-health-check",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "ExtensionHealthCheck",
   "scripts": {
     "test:health": "node tests/health.test.cjs",
